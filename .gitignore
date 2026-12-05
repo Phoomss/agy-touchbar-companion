@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Build outputs
+build/
+AntigravityMenuBar
+*.app/
+*.dSYM/
+
+# Runtime & user state (never commit)
+state.json
+config.json
+debug.log
+*.log
+*.tmp
+
+# Python
+__pycache__/
+*.py[cod]
