@@ -426,6 +426,16 @@ struct QuickActionButton: View {
 
 struct SessionsView: View {
     @ObservedObject var store: CompanionStore
+    @State private var showClearUnusedConfirm = false
+    @State private var sessionPendingDelete: SessionState? = nil
+
+    private func isSessionActive(_ session: SessionState) -> Bool {
+        session.conversationId == store.snapshot.activeConversationId && store.snapshot.processCount > 0
+    }
+
+    private var inactiveSessionCount: Int {
+        store.snapshot.sessions.filter { !isSessionActive($0) }.count
+    }
 
     var body: some View {
         ScrollView {
@@ -529,9 +539,24 @@ struct SessionsView: View {
 
                 // Tracked Session History
                 VStack(alignment: .leading, spacing: Design.itemSpacing) {
-                    Text("Recent Sessions")
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text("Recent Sessions")
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if inactiveSessionCount > 0 {
+                            Button(role: .destructive) {
+                                showClearUnusedConfirm = true
+                            } label: {
+                                Label("Clear Unused (\(inactiveSessionCount))", systemImage: "trash")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Remove all inactive cached sessions")
+                            .accessibilityLabel("Clear \(inactiveSessionCount) unused sessions")
+                        }
+                    }
 
                     VStack(spacing: 0) {
                         if store.snapshot.sessions.isEmpty {
@@ -542,6 +567,7 @@ struct SessionsView: View {
                             )
                         } else {
                             ForEach(Array(store.snapshot.sessions.enumerated()), id: \.element.id) { index, session in
+                                let active = isSessionActive(session)
                                 HStack(spacing: 12) {
                                     Image(systemName: session.agyStatus.sfSymbol)
                                         .foregroundStyle(session.agyStatus.semanticColor)
@@ -552,7 +578,7 @@ struct SessionsView: View {
                                         HStack(spacing: 6) {
                                             Text(session.workspaceName.isEmpty ? "Workspace" : session.workspaceName)
                                                 .font(.callout.weight(.medium))
-                                            if session.conversationId == store.snapshot.activeConversationId && store.snapshot.processCount > 0 {
+                                            if active {
                                                 Text("Active")
                                                     .font(.caption2.weight(.semibold))
                                                     .padding(.horizontal, 6)
@@ -590,6 +616,17 @@ struct SessionsView: View {
                                         .help("Open \(session.workspaceName) in Finder")
                                         .accessibilityLabel("Open \(session.workspaceName) in Finder")
                                     }
+
+                                    Button(role: .destructive) {
+                                        sessionPendingDelete = session
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .foregroundStyle(active ? Color.secondary.opacity(0.35) : Color.secondary)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(active)
+                                    .help(active ? "Active session cannot be removed" : "Remove cached session")
+                                    .accessibilityLabel(active ? "Active session cannot be removed" : "Remove session \(session.workspaceName)")
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 10)
@@ -604,6 +641,40 @@ struct SessionsView: View {
                 }
             }
             .padding(20)
+        }
+        .confirmationDialog(
+            "Remove Session?",
+            isPresented: Binding(
+                get: { sessionPendingDelete != nil },
+                set: { if !$0 { sessionPendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Session", role: .destructive) {
+                if let target = sessionPendingDelete {
+                    store.onDeleteSession?(target.conversationId)
+                }
+                sessionPendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
+                sessionPendingDelete = nil
+            }
+        } message: {
+            if let target = sessionPendingDelete {
+                Text("Remove cached session for \"\(target.workspaceName.isEmpty ? "Workspace" : target.workspaceName)\" and its activity entries? Your project files will not be affected.")
+            }
+        }
+        .confirmationDialog(
+            "Clear \(inactiveSessionCount) Unused Session\(inactiveSessionCount == 1 ? "" : "s")?",
+            isPresented: $showClearUnusedConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Clear Unused", role: .destructive) {
+                store.onClearInactiveSessions?()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes all inactive cached sessions and their activity entries. Any currently active session and your project files will not be affected.")
         }
     }
 }

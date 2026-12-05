@@ -393,6 +393,8 @@ final class CompanionStore: ObservableObject {
     var onApplyConfig: ((CompanionConfig) -> Void)?
     var onResetMonitoringState: (() -> Void)?
     var onResetConfiguration: (() -> Void)?
+    var onDeleteSession: ((String) -> Void)?
+    var onClearInactiveSessions: (() -> Void)?
     var onExportLogs: (() -> Void)?
     var onCopyDiagnostics: (() -> Void)?
 
@@ -494,6 +496,12 @@ final class LocalTranscriptTokenReader {
     private var cachedPath: String = ""
     private var cachedMtime: Date = .distantPast
     private var cachedTokens: TokenUsage = TokenUsage()
+
+    func clearCache() {
+        cachedPath = ""
+        cachedMtime = .distantPast
+        cachedTokens = TokenUsage()
+    }
 
     func readLatest(conversationId: String) -> TokenUsage {
         let brainDir = (NSHomeDirectory() as NSString).appendingPathComponent(".gemini/antigravity-cli/brain")

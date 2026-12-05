@@ -125,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.onApplyConfig = { [weak self] cfg in self?.applyConfig(cfg) }
         store.onResetMonitoringState = { [weak self] in self?.resetMonitoringState() }
         store.onResetConfiguration = { [weak self] in self?.resetConfiguration() }
+        store.onDeleteSession = { [weak self] id in self?.deleteSession(conversationId: id) }
+        store.onClearInactiveSessions = { [weak self] in self?.clearInactiveSessions() }
         store.onExportLogs = { [weak self] in self?.exportLogs() }
         store.onCopyDiagnostics = { [weak self] in self?.copyDiagnostics() }
     }
@@ -712,10 +714,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func resetMonitoringState() {
         try? FileManager.default.removeItem(atPath: statePath)
         localTransitionEvents.removeAll()
+        tokenReader.clearCache()
         previousStatus = .unknown
         refreshState(allowNotifications: false)
         store.showToast("Monitoring state cleared")
         logDebug("Monitoring state reset by user.")
+    }
+
+    func deleteSession(conversationId: String) {
+        guard FileManager.default.fileExists(atPath: statePath),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: statePath)),
+              var decoded = try? JSONDecoder().decode(HookStateFile.self, from: data) else {
+            return
+        }
+
+        decoded.sessions?.removeValue(forKey: conversationId)
+        decoded.recentActivity?.removeAll(where: { $0.conversationId == conversationId })
+        localTransitionEvents.removeAll(where: { $0.conversationId == conversationId })
+
+        if decoded.activeConversationId == conversationId {
+            decoded.activeConversationId = decoded.sessions?.values.max(by: { $0.updatedAt < $1.updatedAt })?.conversationId
+        }
+        decoded.updatedAt = Date().timeIntervalSince1970
+
+        if writeHookState(decoded) {
+            tokenReader.clearCache()
+            refreshState(allowNotifications: false)
+            store.showToast("Session removed")
+            logDebug("Deleted cached session \(conversationId.prefix(8))")
+        }
+    }
+
+    func clearInactiveSessions() {
+        guard FileManager.default.fileExists(atPath: statePath),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: statePath)),
+              var decoded = try? JSONDecoder().decode(HookStateFile.self, from: data) else {
+            return
+        }
+
+        let activeId = store.snapshot.processCount > 0 ? store.snapshot.activeConversationId : ""
+        let beforeCount = decoded.sessions?.count ?? 0
+
+        if !activeId.isEmpty, let activeSession = decoded.sessions?[activeId] {
+            decoded.sessions = [activeId: activeSession]
+            decoded.activeConversationId = activeId
+            decoded.recentActivity = decoded.recentActivity?.filter { $0.conversationId == activeId }
+            localTransitionEvents = localTransitionEvents.filter { $0.conversationId == activeId }
+        } else {
+            decoded.sessions = [:]
+            decoded.activeConversationId = nil
+            decoded.recentActivity = []
+            localTransitionEvents.removeAll()
+        }
+        decoded.updatedAt = Date().timeIntervalSince1970
+
+        let removed = max(0, beforeCount - (decoded.sessions?.count ?? 0))
+        if writeHookState(decoded) {
+            tokenReader.clearCache()
+            refreshState(allowNotifications: false)
+            store.showToast(removed == 1 ? "Removed 1 unused session" : "Removed \(removed) unused sessions")
+            logDebug("Cleared \(removed) inactive sessions.")
+        }
+    }
+
+    @discardableResult
+    private func writeHookState(_ state: HookStateFile) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted]
+        guard let encoded = try? encoder.encode(state) else { return false }
+        let url = URL(fileURLWithPath: statePath)
+        do {
+            try encoded.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: statePath)
+            return true
+        } catch {
+            logDebug("Failed to write state.json: \(error)")
+            return false
+        }
     }
 
     func resetConfiguration() {
